@@ -1,6 +1,6 @@
 services:
   trabbit:
-    build: .
+    image: ${TRABBIT_IMAGE:-ghcr.io/indimops/trabbit:latest}
     restart: unless-stopped
     env_file: .env
     environment:

@@ -7,7 +7,7 @@
 Для першого встановлення завантаж код із GitHub.
 
 ```sh
-git clone --branch dev https://github.com/IndiMops/TrabBit.git
+git clone --branch main https://github.com/IndiMops/TrabBit.git
 cd TrabBit
 ```
 
@@ -27,8 +27,10 @@ nano .env
 
 ```sh
 docker compose config --quiet
-docker compose build
+docker compose pull
 ```
+
+Після успішних тестів GitHub Actions публікує образ для Linux AMD64 і ARM64 з тегами `latest` і `sha-<повний SHA коміту>`. Якщо пакет приватний, перед завантаженням виконай `docker login ghcr.io -u ІМʼЯ_КОРИСТУВАЧА` і введи токен GitHub (classic) з `read:packages` як пароль. Не додавай токен до .env.
 
 ## 2. Перенесення історії з Windows
 
@@ -89,3 +91,15 @@ docker build --target test .
 У рейтингу торентів перемикай обсяг віддачі, швидкість, кількість лічерів і ratio. Обсяг віддачі відображає лічильник qBittorrent за весь час для кожної наявної роздачі. Вибір періоду змінює лише графіки. Назви з відомим номером теми відкривають Toloka в новій вкладці.
 
 У рейтингу лічерів показано до п’яти поточних підключень з найбільшою швидкістю передачі або найбільшим отриманим від тебе обсягом. Відсоток показує прогрес завантаження в іншого учасника. Для збору цих даних сервер виконує один додатковий запит на кожну керовану роздачу з лічерами за цикл вимірювань. Позначення підключення тимчасове й залежить від роздачі та перезапуску сервера. У статистиці немає IP-адрес або облікових записів Toloka. Рейтинг зберігається тільки в пам’яті.
+
+
+## Оновлення з GitHub Container Registry
+
+Після завершення workflow у main виконай у каталозі TrabBit на сервері.
+
+```sh
+docker compose pull
+docker compose up -d --wait
+```
+
+Щоб зафіксувати конкретну версію, задай у .env `TRABBIT_IMAGE=ghcr.io/indimops/trabbit:sha-<повний SHA коміту>` і повтори ці команди. Для локальної збірки без реєстру виконай `docker build -t trabbit:local .` та `TRABBIT_IMAGE=trabbit:local docker compose up -d`.
