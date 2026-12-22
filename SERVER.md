@@ -1,27 +1,27 @@
 # TrabBit на домашньому сервері
 
-Потрібні Docker Compose і вже запущений qBittorrent з увімкненим Web UI. Команди нижче призначені для Linux. Не запускай одночасно Windows-трей і сервер для одних торентів.
+Потрібен Docker із Compose v2. qBittorrent запускається разом із TrabBit. Для Linux достатньо двох файлів.
 
 ## 1. Підключення
 
-Для першого встановлення завантаж код із GitHub.
-
 ```sh
-git clone --branch main https://github.com/IndiMops/TrabBit.git
-cd TrabBit
-```
-
-Створи локальну конфігурацію.
-
-```sh
-cp -n .env.server.example .env
+mkdir -p ~/trabbit
+cd ~/trabbit
+curl -fsSL https://raw.githubusercontent.com/IndiMops/TrabBit/main/compose.yaml -o docker-compose.yml
+test -f .env || curl -fsSL https://raw.githubusercontent.com/IndiMops/TrabBit/main/.env.server.example -o .env
 chmod 600 .env
+id -u
+id -g
+mkdir -p downloads/Toloka
 nano .env
 ```
 
+Якщо раніше використовував compose.yaml, онови саме його. Залиш один файл Compose. Не запускай Windows-трей і сервер одночасно на тих самих роздачах.
+
 - Задай унікальний `WEB_PASSWORD` від 12 символів. Для значень із символами `$` або `#` використовуй одинарні лапки.
-- У `QBIT_HOST` вкажи адресу Web UI, доступну з контейнера, наприклад `http://192.168.1.10:8080`. Усередині контейнера `127.0.0.1` веде до самого TrabBit. Заповни `QBIT_USERNAME` і `QBIT_PASSWORD`.
-- `QBIT_BASE_PATH` має збігатися зі шляхом **усередині qBittorrent**, наприклад `/downloads/Toloka`. TrabBit передає його через API. Монтувати самі відеофайли в TrabBit не потрібно.
+- Встанови `QBIT_HOST=http://qbittorrent:8080`, `QBIT_USERNAME=admin`, `QBIT_BASE_PATH=/downloads/Toloka`. Задай окремий випадковий пароль `QBIT_PASSWORD` від 12 символів. При першому запуску qbit-init записує його хеш у новий том qbit-config. Статус Exited (0) для qbit-init нормальний. Зміна .env не змінює чинний пароль клієнта. Для ротації спершу зміни пароль у Web UI qBittorrent, потім у .env та повтори docker compose up -d.
+- Вкажи `PUID` і `PGID` за результатами id -u та id -g. `DOWNLOADS_DIR=./downloads` можна замінити абсолютним шляхом до диска зі сховищем. Каталог має бути доступний на запис цьому користувачу. Файли зберігаються у змонтованій теці, стан клієнта — у qbit-config. Вхідний порт пірам на хості не публікується.
+- Для доступу до qBittorrent з ПК відкрий `ssh -N -L 18080:127.0.0.1:8080 user@server` і зайди на http://127.0.0.1:18080. Якщо порт 8080 зайнятий, зміни QBIT_UI_PORT і відповідний порт тунелю. Внутрішній порт залишається 8080. Cloudflare Tunnel для TrabBit підключай до мережі trabbit_default за адресою http://trabbit:8787.
 - Вкажи `TOLOKA_USERNAME` і `TOLOKA_PASSWORD`. Перенеси приватне посилання `RSS_URL` зі старого .env або залиш порожнім для роботи тільки зі спостереженням і раніше відомими темами.
 - Залиш `DRY_RUN=true` для першої перевірки. Сервіс записує результати у свою SQLite, не змінюючи qBittorrent. Шаблон вимикає автододавання нових тем із RSS і автоматичне зняття старих версій.
 

@@ -1,5 +1,63 @@
 services:
+  qbit-init:
+    image: ${TRABBIT_IMAGE:-ghcr.io/indimops/trabbit:latest}
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    environment:
+      QBIT_PASSWORD: ${QBIT_PASSWORD:?Set QBIT_PASSWORD in .env}
+    volumes:
+      - qbit-config:/config
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import hashlib, os, pathlib, base64
+        path = pathlib.Path("/config/qBittorrent/qBittorrent.conf")
+        if path.exists():
+            raise SystemExit(0)
+        password = os.environ["QBIT_PASSWORD"].encode()
+        if len(password) < 12:
+            raise SystemExit("Use at least 12 characters for QBIT_PASSWORD")
+        salt = os.urandom(16)
+        key = hashlib.pbkdf2_hmac("sha512", password, salt, 100000, 64)
+        secret = ":".join(base64.b64encode(x).decode() for x in (salt, key))
+        path.parent.mkdir(exist_ok=True)
+        os.umask(0o077)
+        with path.open("x") as f:
+            print("[Preferences]", file=f)
+            print(r"WebUI\Address=*", file=f)
+            print(r"WebUI\Username=admin", file=f)
+            print(r'WebUI\Password_PBKDF2="@ByteArray(' + secret + ')"', file=f)
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    restart: unless-stopped
+    depends_on:
+      qbit-init:
+        condition: service_completed_successfully
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Europe/Kyiv}
+      WEBUI_PORT: "8080"
+    networks: [downloads]
+    ports:
+      - "127.0.0.1:${QBIT_UI_PORT:-8080}:8080"
+    volumes:
+      - qbit-config:/config
+      - ${DOWNLOADS_DIR:-./downloads}:/downloads
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
   trabbit:
+    networks: [default, downloads]
+    depends_on:
+      qbittorrent:
+        condition: service_healthy
     image: ${TRABBIT_IMAGE:-ghcr.io/indimops/trabbit:latest}
     restart: unless-stopped
     env_file: .env
@@ -19,5 +77,8 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+networks:
+  downloads:
 volumes:
+  qbit-config:
   trabbit-data:
