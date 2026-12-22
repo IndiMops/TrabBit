@@ -29,6 +29,7 @@ class CycleResult:
 class Manager:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.confirmed: dict[str, str] = {}
         self.db = Database(settings.db_path)
         self.rules = RulesEngine(settings.rules_path)
         self.qbit = QBitClient(
@@ -52,8 +53,10 @@ class Manager:
         self.qbit.logout()
         self.db.close()
 
-    def login(self) -> None:
+    def login_qbit(self) -> None:
         self.qbit.login()
+        if self.settings.dry_run:
+            return
         # qBittorrent requires a category to exist before setCategory can be used.
         # Create every category declared in the rules up front, including categories
         # that may only be encountered for already-existing torrents.
@@ -62,6 +65,9 @@ class Manager:
                 category,
                 self.rules.category_path(category, self.settings.qbit_base_path),
             )
+
+    def login(self) -> None:
+        self.login_qbit()
         self.toloka.login()
 
     def ensure_meta_targets(self, meta: TorrentMeta) -> None:
@@ -99,6 +105,13 @@ class Manager:
         if present:
             return Decision("sync", "already_in_qbit", meta.category, meta.tags)
 
+        if managed and managed["status"] == "deleted" and not self.settings.readd_missing:
+            return Decision("skip", "deleted", meta.category, meta.tags)
+        if any(r["qbit_present"] and r["status"] != "superseded" and r["info_hash"] != meta.info_hash
+               for r in self.db.get_managed_for_topic(meta.topic_id)):
+            return Decision("add_update" if self.settings.auto_update else "skip_update",
+                            "updated_topic", meta.category, meta.tags)
+
         if row is None:
             return Decision(
                 "add" if self.settings.auto_add_new else "skip",
@@ -108,14 +121,13 @@ class Manager:
             )
 
         old_hash = (row["info_hash"] or "").lower()
-        old_fp = row["fingerprint"] or ""
-        if old_hash == meta.info_hash.lower() and old_fp == meta.fingerprint:
+        if old_hash == meta.info_hash.lower():
             prior_status = str(row["status"] or "")
-            pending_dry_run = prior_status.startswith("dry_run_would") or prior_status in {"new_not_added", "qbit_add_error"}
+            pending_dry_run = prior_status.startswith("dry_run_would") or prior_status in {"new_topic", "new_not_added", "qbit_add_error", "storage_limit"}
             can_readd = self.settings.auto_add_new and (self.settings.readd_missing or pending_dry_run)
             return Decision(
                 "readd" if can_readd else "skip",
-                "known_but_missing",
+                prior_status if pending_dry_run else "known_but_missing",
                 meta.category,
                 meta.tags,
             )
@@ -139,90 +151,42 @@ class Manager:
         qbit_by_hash: dict[str, object],
         used_bytes: int,
     ) -> int:
-        meta.category, meta.tags = self.rules.classify(
-            title=meta.topic_title,
-            torrent_name=meta.torrent_name,
-            creator=meta.creator,
-            subject=meta.subject,
-            watched=meta.watched,
-            priority=meta.priority,
-            topic_details=meta.topic_details,
-        )
-        save_dir = self.rules.category_path(meta.category, self.settings.qbit_base_path)
-
-        if meta.info_hash.lower() in qbit_by_hash:
-            self.db.upsert_managed(ManagedTorrent(
-                info_hash=meta.info_hash,
-                topic_id=meta.topic_id,
-                title=meta.torrent_name,
-                size_bytes=meta.size_bytes,
-                category=meta.category,
-                tags=meta.tags,
-                source=source,
-                last_seen_at=now_iso(),
-                qbit_present=True,
-                status="present",
-            ))
+        self.classify(meta)
+        key = meta.info_hash.lower()
+        present = key in qbit_by_hash
+        if present:
+            if self.settings.ignore_tag in self.qbit.get_tags(qbit_by_hash[key]):
+                return used_bytes
             if not self.settings.dry_run:
                 self.ensure_meta_targets(meta)
-                self.qbit.apply_metadata(meta.info_hash, meta.category, meta.tags, self.settings.managed_tag)
-            return used_bytes
-
-        if not self._fits_storage(meta.size_bytes, used_bytes):
-            log.warning(
-                "  Ліміт сховища: %s + %s > %s. Пропускаю.",
-                human_size(used_bytes),
-                human_size(meta.size_bytes),
-                human_size(self.settings.max_bytes()),
-            )
-            self.db.upsert_managed(ManagedTorrent(
-                info_hash=meta.info_hash,
-                topic_id=meta.topic_id,
-                title=meta.torrent_name,
-                size_bytes=meta.size_bytes,
-                category=meta.category,
-                tags=meta.tags,
-                source=source,
-                last_seen_at=now_iso(),
-                qbit_present=False,
-                status="storage_limit",
-            ))
-            return used_bytes
-
-        log.info(
-            "  Category: %s | Tags: %s",
-            meta.category,
-            ", ".join(meta.tags),
-        )
-        self.qbit.add_torrent(
-            meta,
-            save_dir,
-            self.settings.managed_tag,
-            dry_run=self.settings.dry_run,
-        )
-
-        if self.settings.dry_run:
-            status = "dry_run_would_add"
-            qbit_present = False
+                self.qbit.apply_metadata(key, meta.category, meta.tags, self.settings.managed_tag)
+            status = "present"
+        elif not self._fits_storage(meta.size_bytes, used_bytes):
+            log.warning("t%s: перевищено ліміт сховища", meta.topic_id)
+            status = "storage_limit"
         else:
-            status = "added"
-            qbit_present = True
-            used_bytes += meta.size_bytes
-            qbit_by_hash[meta.info_hash.lower()] = object()
+            save_dir = self.rules.category_path(meta.category, self.settings.qbit_base_path)
+            ok = self.qbit.add_torrent(meta, save_dir, self.settings.managed_tag,
+                                      dry_run=self.settings.dry_run)
+            if self.settings.dry_run:
+                status = "dry_run_would_add"
+            elif not ok:
+                status = "qbit_add_error"
+            else:
+                status = "added"
+                used_bytes += meta.size_bytes
+                qbit_by_hash[key] = object()
 
+        confirmed = status in {"added", "present"}
         self.db.upsert_managed(ManagedTorrent(
-            info_hash=meta.info_hash,
-            topic_id=meta.topic_id,
-            title=meta.torrent_name,
-            size_bytes=meta.size_bytes,
-            category=meta.category,
-            tags=meta.tags,
-            source=source,
-            added_at=now_iso() if not self.settings.dry_run else None,
-            last_seen_at=now_iso(),
-            qbit_present=qbit_present,
-            status=status,
+            info_hash=key, topic_id=meta.topic_id, title=meta.torrent_name,
+            size_bytes=meta.size_bytes, category=meta.category, tags=meta.tags,
+            source=source, added_at=now_iso() if status == "added" else None,
+            last_seen_at=now_iso(), qbit_present=confirmed, status=status,
         ))
+        if confirmed:
+            self.db.mark_topic_superseded(meta.topic_id, key)
+            self.confirmed[meta.topic_id] = key
         return used_bytes
 
     def process_rss(self) -> set[str]:
@@ -250,6 +214,8 @@ class Manager:
                 continue
             processed.add(topic_id)
             watched_row = self.db.get_watch(topic_id)
+            if watched_row and watched_row["enabled"]:
+                continue
             priority = watched_row["priority"] if watched_row else "normal"
             watched = watched_row is not None and bool(watched_row["enabled"])
             log.info("Перевіряю: %s", title)
@@ -278,35 +244,15 @@ class Manager:
                 status = "seen"
                 last_added = None
                 last_update = None
-                if decision.action in {"add", "readd", "add_update"}:
-                    used_bytes = self.add_meta(
-                        meta,
-                        source="rss",
-                        action=decision.action,
-                        qbit_by_hash=qbit_by_hash,
-                        used_bytes=used_bytes,
-                    )
-                    status = "added" if not self.settings.dry_run else "dry_run_would_add"
-                    last_added = now_iso() if not self.settings.dry_run else None
+                if decision.action in {"add", "readd", "add_update", "sync"}:
+                    used_bytes = self.add_meta(meta, source="rss", action=decision.action,
+                                               qbit_by_hash=qbit_by_hash, used_bytes=used_bytes)
+                    saved = self.db.get_managed(meta.info_hash)
+                    status = saved["status"] if saved else "ignored"
+                    if status == "added":
+                        last_added = now_iso()
                     if existing and decision.reason == "updated_topic":
                         last_update = now_iso()
-                elif decision.action == "sync":
-                    self.ensure_meta_targets(meta)
-                    self.qbit.apply_metadata(meta.info_hash, meta.category, meta.tags, self.settings.managed_tag)
-                    self.db.upsert_managed(ManagedTorrent(
-                        info_hash=meta.info_hash,
-                        topic_id=meta.topic_id,
-                        title=meta.torrent_name,
-                        size_bytes=meta.size_bytes,
-                        category=meta.category,
-                        tags=meta.tags,
-                        source="rss",
-                        added_at=None,
-                        last_seen_at=now_iso(),
-                        qbit_present=True,
-                        status="present",
-                    ))
-                    status = "present"
                 else:
                     status = decision.reason
 
@@ -402,55 +348,29 @@ class Manager:
 
                 meta.watched = True
                 meta.priority = row["priority"]
-                self.classify(meta)
 
-                old_fp = row["last_fingerprint"] or ""
-                old_hash = row["last_info_hash"] or ""
+                old_hash = (row["last_info_hash"] or "").lower()
                 present = meta.info_hash.lower() in qbit_by_hash
-
-                if not old_fp:
-                    changed = False
-                    reason = "baseline"
+                previous = self.db.get_managed_for_topic(topic_id)
+                changed = any(r["qbit_present"] and r["status"] != "superseded" and r["info_hash"] != meta.info_hash for r in previous)
+                changed |= bool(old_hash and old_hash != meta.info_hash.lower())
+                retry = row["last_status"] in {"storage_limit", "qbit_add_error", "dry_run_would_add", "new_not_added"}
+                should_add = (bool(row["auto_update"]) or self.settings.watchlist_auto_update) if changed else (
+                    (not old_hash or retry) and (bool(row["auto_add"]) or self.settings.watchlist_auto_add)
+                )
+                if not self.settings.readd_missing and any(
+                    r["info_hash"] == meta.info_hash and r["status"] == "deleted" for r in previous
+                ):
+                    should_add = False
+                if present or should_add:
+                    used_bytes = self.add_meta(meta, source="watchlist", action="watch",
+                                               qbit_by_hash=qbit_by_hash, used_bytes=used_bytes)
+                    saved = self.db.get_managed(meta.info_hash)
+                    status = saved["status"] if saved else "ignored"
                 else:
-                    changed = old_fp != meta.fingerprint or old_hash.lower() != meta.info_hash.lower()
-                    reason = "updated" if changed else "unchanged"
-
-                if present:
-                    self.ensure_meta_targets(meta)
-                    self.qbit.apply_metadata(meta.info_hash, meta.category, meta.tags, self.settings.managed_tag)
-                    self.db.upsert_managed(ManagedTorrent(
-                        info_hash=meta.info_hash,
-                        topic_id=topic_id,
-                        title=meta.torrent_name,
-                        size_bytes=meta.size_bytes,
-                        category=meta.category,
-                        tags=meta.tags,
-                        source="watchlist",
-                        last_seen_at=now,
-                        qbit_present=True,
-                        status="present",
-                    ))
-                    status = "present"
-                elif (not old_fp and (bool(row["auto_add"]) or self.settings.watchlist_auto_add)):
-                    used_bytes = self.add_meta(
-                        meta,
-                        source="watchlist",
-                        action="watch_add",
-                        qbit_by_hash=qbit_by_hash,
-                        used_bytes=used_bytes,
-                    )
-                    status = "added" if not self.settings.dry_run else "dry_run_would_add"
-                elif changed and (bool(row["auto_update"]) or self.settings.watchlist_auto_update):
-                    used_bytes = self.add_meta(
-                        meta,
-                        source="watchlist_update",
-                        action="watch_update",
-                        qbit_by_hash=qbit_by_hash,
-                        used_bytes=used_bytes,
-                    )
-                    status = "updated" if not self.settings.dry_run else "dry_run_would_update"
-                else:
-                    status = reason
+                    status = "updated" if changed else "unchanged"
+                    if not changed and (not old_hash or retry):
+                        status = "new_not_added"
 
                 self.db.update_watch_state(
                     topic_id,
@@ -475,13 +395,12 @@ class Manager:
 
         Watchlist topics are excluded because they are handled by
         ``process_watchlist``. Newer torrent hashes are added when AUTO_UPDATE is
-        enabled. Older hashes are only marked as ``superseded``; deletion is a
-        separate user-confirmed retention action.
+        enabled. Confirmed replacements are evaluated at the end of the cycle.
         """
         topics: dict[str, object] = {}
         for row in self.db.all_managed():
             topic_id = str(row["topic_id"] or "").strip()
-            if not topic_id or topic_id in skip_topics:
+            if not row["qbit_present"] or not topic_id or topic_id in skip_topics:
                 continue
             if topic_id not in topics:
                 topics[topic_id] = row
@@ -506,54 +425,17 @@ class Manager:
                     log.info("  [UPDATE] t%s: torrent URL не знайдений.", topic_id)
                     continue
 
-                self.classify(meta)
                 meta_hash = meta.info_hash.lower()
                 present = meta_hash in qbit_by_hash
 
-                if present:
-                    self.ensure_meta_targets(meta)
-                    if not self.settings.dry_run:
-                        self.qbit.apply_metadata(
-                            meta.info_hash,
-                            meta.category,
-                            meta.tags,
-                            self.settings.managed_tag,
-                        )
-                        self.db.mark_topic_superseded(topic_id, meta_hash)
-                    self.db.upsert_managed(ManagedTorrent(
-                        info_hash=meta.info_hash,
-                        topic_id=topic_id,
-                        title=meta.torrent_name,
-                        size_bytes=meta.size_bytes,
-                        category=meta.category,
-                        tags=meta.tags,
-                        source="managed-update",
-                        last_seen_at=now_iso(),
-                        qbit_present=True,
-                        status="present",
-                    ))
-                    continue
-
-                previous_hashes = {
-                    str(item["info_hash"]).lower()
-                    for item in self.db.get_managed_for_topic(topic_id)
-                }
-                is_new_revision = meta_hash not in previous_hashes
-
-                if is_new_revision and self.settings.auto_update:
+                known = self.db.get_managed(meta_hash)
+                retry = not known or known["status"] in {"storage_limit", "dry_run_would_add", "qbit_add_error"}
+                if present or (retry and self.settings.auto_update):
                     before = used_bytes
-                    used_bytes = self.add_meta(
-                        meta,
-                        source="managed-update",
-                        action="update_old_topic",
-                        qbit_by_hash=qbit_by_hash,
-                        used_bytes=used_bytes,
-                    )
+                    used_bytes = self.add_meta(meta, source="managed-update", action="update",
+                                               qbit_by_hash=qbit_by_hash, used_bytes=used_bytes)
                     if used_bytes > before:
                         updated += 1
-                        if not self.settings.dry_run:
-                            self.db.mark_topic_superseded(topic_id, meta_hash)
-                        log.info("  [UPDATE] t%s: додано нову ревізію.", topic_id)
                 else:
                     log.info("  [UPDATE] t%s: без змін.", topic_id)
 
@@ -566,94 +448,126 @@ class Manager:
         log.info("Оновлення старих роздач: оновлено=%d.", updated)
         return updated
 
-    @staticmethod
-    def _retention_score(torrent: object, *, superseded: bool = False) -> tuple[float, str]:
-        now_ts = int(datetime.now(timezone.utc).timestamp())
-        added_on = int(getattr(torrent, "added_on", 0) or 0)
-        last_activity = int(getattr(torrent, "last_activity", 0) or 0)
-        age_days = max(0.0, (now_ts - added_on) / 86400.0) if added_on else 9999.0
-        inactive_days = max(0.0, (now_ts - last_activity) / 86400.0) if last_activity else 9999.0
-        ratio = float(getattr(torrent, "ratio", 0.0) or 0.0)
-        popularity = float(getattr(torrent, "popularity", 0.0) or 0.0)
-        num_seeds = int(getattr(torrent, "num_seeds", 0) or 0)
-        num_leechs = int(getattr(torrent, "num_leechs", 0) or 0)
-        availability = float(getattr(torrent, "availability", 0.0) or 0.0)
+    def managed_snapshot(self) -> dict[str, object]:
+        torrents = self.qbit.managed_torrents(
+            self.settings.managed_tag, self.settings.qbit_base_path,
+            self.settings.ignore_tag, self.settings.legacy_managed_categories,
+        )
+        return {str(t.hash).lower(): t for t in torrents}
 
-        score = 100.0
+    def revision_blocker(self, old, new) -> str:
+        ready = {"uploading", "stalledUP", "queuedUP", "pausedUP", "stoppedUP", "forcedUP"}
+        if not new or getattr(new, "state", "") not in ready or getattr(new, "progress", 0) < 1:
+            return "Очікує завершення нової версії"
+        if getattr(old, "progress", 0) < 1 or getattr(old, "state", "") not in ready:
+            return "Стара версія ще не готова"
+        if getattr(old, "upspeed", -1) != 0:
+            return "Триває віддача"
+        if getattr(old, "ratio", -1) < self.settings.min_seed_ratio:
+            return "Не досягнуто мінімального ratio"
+        return ""
+
+    def cleanup_revisions(self) -> None:
+        if not self.confirmed or self.settings.dry_run:
+            return
+        live = self.managed_snapshot()
+        for row in self.db.all_managed():
+            key = row["info_hash"]
+            replacement = self.confirmed.get(row["topic_id"])
+            if row["status"] != "superseded" or key not in live or not replacement or replacement == key:
+                continue
+            current = self.db.get_managed(replacement)
+            if not current or current["topic_id"] != row["topic_id"] or current["status"] not in {"present", "added"}:
+                continue
+            reason = self.revision_blocker(live[key], live.get(replacement))
+            if reason or not self.settings.auto_remove_superseded:
+                log.info("t%s %s: %s", row["topic_id"], key, reason or "Можна зняти стару версію")
+                continue
+            self.qbit.delete_torrent(key, delete_files=False)
+            self.db.mark_managed_deleted(key)
+            log.info("t%s: знято %s, файли збережено", row["topic_id"], key)
+
+    @staticmethod
+    def _retention_score(
+        torrent: object,
+        *,
+        age_days: float,
+        inactive_days: float,
+        superseded: bool = False,
+        max_ratio: float = 1.0,
+    ) -> tuple[float, str]:
+        """Priority score for a torrent already eligible for retention.
+
+        Eligibility is decided separately by hard rules. The score is only used
+        to sort candidates so the oldest/least active items appear first.
+        """
+        ratio = float(getattr(torrent, "ratio", 0.0) or 0.0)
+        num_leechs = int(getattr(torrent, "num_leechs", 0) or 0)
+        score = 0.0
         reasons: list[str] = []
 
-        if age_days > 180:
-            score -= 20
+        ratio_span = max(0.01, max_ratio - 0.15)
+        ratio_score = max(0.0, min(50.0, (max_ratio - ratio) / ratio_span * 50.0))
+        score += ratio_score
+        reasons.append(f"ratio {ratio:.2f}")
+
+        if age_days > 0:
+            age_score = min(25.0, age_days / 30.0 * 25.0)
+            score += age_score
             reasons.append(f"вік {age_days:.0f} дн.")
-        elif age_days > 90:
-            score -= 12
-            reasons.append(f"вік {age_days:.0f} дн.")
-        elif age_days > 30:
-            score -= 6
-            reasons.append(f"вік {age_days:.0f} дн.")
 
-        if inactive_days > 90:
-            score -= 25
+        if inactive_days > 0:
+            inactivity_score = min(25.0, inactive_days / 30.0 * 25.0)
+            score += inactivity_score
             reasons.append(f"без активності {inactive_days:.0f} дн.")
-        elif inactive_days > 30:
-            score -= 16
-            reasons.append(f"без активності {inactive_days:.0f} дн.")
-        elif inactive_days > 14:
-            score -= 8
-            reasons.append(f"без активності {inactive_days:.0f} дн.")
-
-        if ratio < 0.25:
-            score -= 20
-            reasons.append(f"ratio {ratio:.2f}")
-        elif ratio < 0.5:
-            score -= 12
-            reasons.append(f"ratio {ratio:.2f}")
-        elif ratio < 1.0:
-            score -= 6
-            reasons.append(f"ratio {ratio:.2f}")
-
-        if num_leechs > 0:
-            score += min(25, 10 + num_leechs * 5)
-        elif num_seeds == 0:
-            score -= 6
-            reasons.append("зараз ніхто не качає")
-
-        # Popularity is deliberately a small part of the score because qBittorrent
-        # defines it from Ratio / Time Active (months), not as current peer demand.
-        if popularity > 20:
-            score += 8
-        elif popularity > 5:
-            score += 4
-        elif popularity < 0.5:
-            score -= 4
-
-        # Rare content deserves protection even when it is currently quiet.
-        if availability < 1.0 and num_seeds <= 1:
-            score += 18
-            reasons.append("рідкісний/низька доступність")
 
         if superseded:
-            score -= 45
+            score = min(100.0, score + 15.0)
             reasons.insert(0, "замінений новішою ревізією теми")
 
-        score = max(0.0, min(100.0, score))
-        if not reasons:
-            reasons.append("низька активність")
-        return score, "; ".join(reasons)
+        if num_leechs == 1:
+            reasons.append("1 поточний leecher (дозволено порогом)")
 
-    def scan_retention_candidates(self) -> list[RetentionCandidate]:
+        return max(0.0, min(100.0, score)), "; ".join(reasons)
+
+    def scan_retention_candidates(self, *, ignore_storage_threshold: bool = False) -> list[RetentionCandidate]:
         if not self.settings.retention_scan_enabled:
             return []
 
         used_bytes = self.current_managed_size()
-        if used_bytes < self.settings.warning_bytes():
+        max_bytes = self.settings.max_bytes()
+        warning_bytes = self.settings.warning_bytes()
+        storage_over_limit = used_bytes >= max_bytes
+        storage_at_warning = used_bytes >= warning_bytes
+
+        # Retention is normally activated at the warning threshold, but an
+        # explicit reduction of TORRENT_LIMIT_GB must take effect immediately.
+        # Otherwise a limit lowered below the current usage could leave the
+        # library over capacity while the warning threshold is still higher.
+        # The hard trigger is therefore: warning reached OR limit reached.
+        if not ignore_storage_threshold and not (storage_at_warning or storage_over_limit):
             log.info(
-                "Retention: %s / %s, поріг %s ще не досягнуто.",
+                "Retention: %s / %s, warning=%s, limit=%s — тиск на сховище відсутній.",
                 human_size(used_bytes),
-                human_size(self.settings.max_bytes()),
-                human_size(self.settings.warning_bytes()),
+                human_size(max_bytes),
+                human_size(warning_bytes),
+                human_size(max_bytes),
             )
             return []
+
+        if storage_over_limit:
+            log.warning(
+                "Retention: ЛІМІТ ПЕРЕВИЩЕНО: %s / %s (+%s). Запускаю пошук кандидатів.",
+                human_size(used_bytes),
+                human_size(max_bytes),
+                human_size(max(0, used_bytes - max_bytes)),
+            )
+        elif storage_at_warning and not ignore_storage_threshold:
+            log.warning(
+                "Retention: досягнуто warning-порогу: %s / %s. Запускаю пошук кандидатів.",
+                human_size(used_bytes),
+                human_size(max_bytes),
+            )
 
         watch_topics = {str(row["topic_id"]) for row in self.db.list_watch(enabled_only=True)}
         db_by_hash = {str(row["info_hash"]).lower(): row for row in self.db.all_managed()}
@@ -664,6 +578,9 @@ class Manager:
             self.settings.legacy_managed_categories,
         )
 
+        # Keep shared files safe while two versions coexist in the client.
+        protected_topics = {r["topic_id"] for r in db_by_hash.values()
+                            if r["status"] == "superseded" and r["qbit_present"]}
         candidates: list[RetentionCandidate] = []
         now_ts = int(datetime.now(timezone.utc).timestamp())
         for torrent in qbit_torrents:
@@ -671,47 +588,58 @@ class Manager:
             db_row = db_by_hash.get(info_hash)
             topic_id = str(db_row["topic_id"]) if db_row and db_row["topic_id"] else None
 
-            if topic_id and topic_id in watch_topics:
+            if db_row and db_row["status"] == "superseded":
+                continue  # Handled separately, always without deleting files.
+            if topic_id and (topic_id in watch_topics or topic_id in protected_topics):
                 continue
 
             added_on = int(getattr(torrent, "added_on", 0) or 0)
             last_activity = int(getattr(torrent, "last_activity", 0) or 0)
-            age_days = (now_ts - added_on) / 86400.0 if added_on else 9999.0
+            age_days = max(0.0, (now_ts - added_on) / 86400.0) if added_on else 0.0
+            # qBittorrent's last_activity is the last time a chunk was
+            # downloaded/uploaded. It is not a per-leecher "last connected" time.
+            inactive_days = max(0.0, (now_ts - last_activity) / 86400.0) if last_activity else 0.0
             superseded = bool(db_row and str(db_row["status"] or "") == "superseded")
 
             ratio = float(getattr(torrent, "ratio", 0.0) or 0.0)
             num_leechs = int(getattr(torrent, "num_leechs", 0) or 0)
+            progress = float(getattr(torrent, "progress", 1.0) or 0.0)
+
+            # Never use retention cleanup on an incomplete download. Retention
+            # is only for completed/seeding torrents.
+            if progress < 0.999999:
+                continue
 
             # Community rule: never stop seeding before at least 15% has been
-            # uploaded. Keep this as a hard retention guard, not a score penalty.
+            # uploaded. Hard guard, never overridable by the score.
             if ratio < self.settings.min_seed_ratio:
-                log.info(
-                    "Retention: пропускаю %s — ratio %.2f < мінімум %.2f.",
-                    str(getattr(torrent, "name", "torrent")),
-                    ratio,
-                    self.settings.min_seed_ratio,
-                )
                 continue
 
-            # Protect torrents with active downloaders. Even if the retention
-            # score is otherwise low, we should not remove a torrent while someone
-            # is actively downloading from us.
-            if self.settings.protect_active_leechers and num_leechs > 0:
-                log.info(
-                    "Retention: пропускаю %s — активних leechers=%d.",
-                    str(getattr(torrent, "name", "torrent")),
-                    num_leechs,
-                )
+            # Keep torrents while more than the configured number of current
+            # downloaders are connected. With the default of 1, 0 or 1 leechers
+            # are allowed to become candidates.
+            if num_leechs > self.settings.retention_max_leechers:
                 continue
 
-            # Ordinary retention candidates must be old enough. Superseded versions
-            # may be offered immediately because a newer revision already exists.
-            if not superseded and age_days < self.settings.retention_min_age_days:
+            # We only want low-ratio torrents for the automatic cleanup pool.
+            # A ratio above this limit is considered worth keeping.
+            if ratio > self.settings.retention_candidate_max_ratio:
                 continue
 
-            score, reason = self._retention_score(torrent, superseded=superseded)
-            if score > self.settings.retention_score_threshold and not superseded:
+            # Candidate trigger: old torrent OR no transfer activity for a week
+            # (default). Unknown timestamps do not count as inactivity.
+            age_trigger = age_days >= self.settings.retention_min_age_days
+            inactivity_trigger = inactive_days >= self.settings.retention_min_inactivity_days
+            if not (age_trigger or inactivity_trigger):
                 continue
+
+            score, reason = self._retention_score(
+                torrent,
+                age_days=age_days,
+                inactive_days=inactive_days,
+                superseded=superseded,
+                max_ratio=self.settings.retention_candidate_max_ratio,
+            )
 
             candidates.append(RetentionCandidate(
                 info_hash=info_hash,
@@ -720,10 +648,10 @@ class Manager:
                 size_bytes=int(getattr(torrent, "total_size", 0) or 0),
                 score=score,
                 reason=reason,
-                ratio=float(getattr(torrent, "ratio", 0.0) or 0.0),
+                ratio=ratio,
                 popularity=float(getattr(torrent, "popularity", 0.0) or 0.0),
                 num_seeds=int(getattr(torrent, "num_seeds", 0) or 0),
-                num_leechs=int(getattr(torrent, "num_leechs", 0) or 0),
+                num_leechs=num_leechs,
                 added_on=added_on,
                 last_activity=last_activity,
                 superseded=superseded,
@@ -732,11 +660,17 @@ class Manager:
                 delete_files=not superseded,
             ))
 
-        candidates.sort(key=lambda item: (item.score, -item.size_bytes))
+        candidates.sort(key=lambda item: (-item.score, -item.size_bytes))
         log.info("Retention: знайдено %d кандидатів.", len(candidates))
         return candidates
 
     def delete_retention_candidate(self, candidate: RetentionCandidate) -> None:
+        row = self.db.get_managed(candidate.info_hash)
+        if row and (row["status"] in {"deleted", "superseded"} or any(
+            item["status"] == "superseded" and item["qbit_present"]
+            for item in self.db.get_managed_for_topic(row["topic_id"])
+        )):
+            return
         self.qbit.delete_torrent(
             candidate.info_hash,
             delete_files=candidate.delete_files,
@@ -758,9 +692,10 @@ class Manager:
         Order:
         1) watchlist topics
         2) updates of older managed topics (excluding active watchlist topics)
-        3) retention candidate scan
-        4) fresh RSS discovery
+        3) fresh RSS discovery
+        4) revision cleanup and retention scan
         """
+        self.confirmed.clear()
         watch_topics = {
             str(row["topic_id"])
             for row in self.db.list_watch(enabled_only=True)
@@ -776,11 +711,11 @@ class Manager:
         log.info("=== Цикл TrabBit: 2/4 Оновлення старих тем ===")
         updated = self.process_managed_updates(watch_topics)
 
-        log.info("=== Цикл TrabBit: 3/4 Retention ===")
+        log.info("=== Цикл TrabBit: 3/4 RSS discovery ===")
+        processed = self.process_rss() if self.settings.rss_url else set()
+        log.info("=== Цикл TrabBit: 4/4 Retention ===")
+        self.cleanup_revisions()
         candidates = self.scan_retention_candidates()
-
-        log.info("=== Цикл TrabBit: 4/4 RSS discovery ===")
-        processed = self.process_rss()
 
         used_bytes = self.current_managed_size()
         log.info(

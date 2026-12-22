@@ -144,7 +144,7 @@ class QBitClient:
                 "Торрент доданий, але не з'явився у списку qBittorrent протягом очікування: %s",
                 meta.info_hash,
             )
-            return True
+            return False
 
         self.apply_metadata(meta.info_hash, meta.category, meta.tags, managed_tag)
         return True

@@ -1,0 +1,74 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f8;color:#162e3b;font:15px/1.5 system-ui,sans-serif}
+.wrap{width:min(1240px,94%);margin:auto}
+.bar,nav,.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bar{justify-content:space-between}
+header{background:#122d39;color:white;padding:17px 0}
+strong{font-size:23px;letter-spacing:-1px}
+strong span,#mode{color:#77e3ca}
+button,input,select{font:inherit;border:1px solid #cedce1;border-radius:8px;background:white;color:inherit;padding:9px 13px}
+button{cursor:pointer;font-weight:600}
+button:hover{border-color:#158978;background:#e3f5f1;color:#13584e}
+button:disabled{opacity:.5;cursor:default}
+nav button{background:transparent;border:0;color:#bfd2dc}
+nav .active{background:#294955;color:white}
+.primary{background:#087665;color:white;border-color:transparent}
+.heading{margin:32px 0 23px}
+h1{font-size:30px;letter-spacing:-1px;margin:0}
+p,#status,small,th{color:#526976;font-size:14px}
+.stats,.fields{display:grid;grid-template-columns:repeat(4,1fr);gap:15px;margin-bottom:22px}
+.stats div,.panel{background:white;border:1px solid #dae4ea;border-radius:14px;overflow:hidden}
+.stats div{padding:20px}
+.stats b{display:block;font-size:23px;letter-spacing:-.6px;margin-top:8px;font-variant-numeric:tabular-nums}
+.controls,#settings,.topic{padding:20px}
+.controls input{width:min(100%,340px)}
+.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;text-align:left}
+td,th{border-top:1px solid #e2ebef;padding:15px 12px;white-space:nowrap}
+th{background:#f7fafb;font-weight:500}
+td:first-child{white-space:normal;min-width:210px;max-width:370px;overflow-wrap:anywhere;font-weight:600}
+td small{display:block;font-weight:400}
+td button{padding:6px 9px;margin:2px}
+.old{background:#fffbef}
+.old small{color:#955815}
+#error,.danger{color:#b83b35}
+#empty{text-align:center}
+#empty:empty{display:none}
+#settings{max-width:800px}
+.fields{grid-template-columns:1fr 1fr}
+.fields input{display:block;width:100%;margin-top:5px}
+label{display:block;padding:7px 0}
+input[type=checkbox]{accent-color:#087665;width:17px;height:17px;vertical-align:middle}
+.topic{border-top:1px solid #e2ebef;overflow-wrap:anywhere}
+@media(max-width:760px){.stats{grid-template-columns:1fr 1fr;gap:8px}.stats div{padding:12px}.stats b{font-size:18px}nav{order:3;gap:0}nav button{padding:8px;font-size:14px}.fields{grid-template-columns:1fr}.heading{margin:18px 0}}
+[hidden]{display:none!important}
+a{color:#11685e;text-decoration:none}
+a:hover,a:focus-visible{text-decoration:underline;color:#08443d}
+td a:after,.topic a:after{content:' ↗';font-weight:400;color:#42867d}
+.period{margin:0 0 14px}
+h2,h3{margin:0;letter-spacing:-.4px}
+h2{font-size:21px}
+h3{font-size:18px}
+#ranges{background:#e5ecef;border-radius:10px;padding:3px}
+#ranges button{padding:6px 14px;background:none;border:0;font-size:14px}
+#ranges .chosen{background:white;color:#087665;box-shadow:0 1px 4px #0f2d391a}
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
+article{padding:20px}
+article .bar{margin-bottom:14px}
+article select{font-size:13px;padding:7px}
+article i{font-style:normal;color:#087665;font-weight:600}
+article i+i{color:#4863bd;margin-left:10px}
+svg{width:100%;display:block;overflow:visible;font:11px system-ui;fill:#55727f}
+.tip{display:block;text-align:center;white-space:pre-wrap;font-variant-numeric:tabular-nums}
+.leader{margin:19px 0}
+.rankline,.peer{display:flex;justify-content:space-between;align-items:center;gap:14px;font-size:14px}
+.rankline :first-child,.peer a{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rankline b,.peer div:last-child{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+progress{display:block;width:100%;height:6px;border:0;margin-top:8px;accent-color:#129785;border-radius:10px;overflow:hidden;background:#edf3f5}
+progress::-webkit-progress-bar{background:#edf3f5}
+progress::-webkit-progress-value{background:#129785;border-radius:10px}
+.peer{padding:10px 0;border-top:1px solid #edf2f5}
+.peer div:first-child{min-width:0}
+.peer a,.peer small,#peerInfo{display:block;font-size:13px}
+#peerInfo{margin-top:9px}
+@media(max-width:920px){.charts{grid-template-columns:1fr}article{padding:15px}nav{gap:2px;flex-wrap:wrap}nav button{font-size:13px;padding:7px}.stats{grid-template-columns:1fr 1fr}}

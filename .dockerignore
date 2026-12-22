@@ -1,0 +1,10 @@
+*
+!requirements-server.txt
+!trabbit/
+!trabbit/*.py
+!trabbit/templates/
+!trabbit/static/
+!config/
+!config/rules.json
+!tests*.py
+**/__pycache__/

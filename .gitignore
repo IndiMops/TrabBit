@@ -7,3 +7,7 @@ manager.db-shm
 manager.db-wal
 debug/
 trabbit.log
+trabbit.log.*
+TrabBit*.zip
+TrabBit*.tar.gz
+trabbit-backup.db

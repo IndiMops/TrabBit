@@ -97,6 +97,10 @@ class Database:
             ON watchlist(enabled, next_check_at)
             """
         )
+        c.execute("""CREATE TABLE IF NOT EXISTS traffic (
+            minute INTEGER PRIMARY KEY, up INTEGER NOT NULL,
+            down INTEGER NOT NULL, leeches INTEGER NOT NULL
+        )""")
         self._migrate_legacy_columns()
         self.conn.commit()
 

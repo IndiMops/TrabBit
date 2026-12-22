@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="uk"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrabBit · Огляд</title>
+<link rel="stylesheet" href="/static/style.css"><script defer src="/static/app.js"></script>
+<script defer src="/static/overview.js"></script></head><body>
+<header><div class="wrap bar"><strong><span>◈</span> TrabBit</strong>
+<nav><button data-tab="overview" class="active">Головна</button><button data-tab="library">Роздачі</button><button data-tab="topics">Спостереження</button><button data-tab="prefs">Параметри</button></nav>
+<small id="mode"></small></div></header>
+<main class="wrap">
+<div class="bar heading"><div><h1 id="title">Огляд</h1><div id="status" role="status">Підключення…</div></div>
+<button class="primary" id="run">↻ Перевірити Toloka</button></div>
+<p id="error" role="alert" hidden></p>
+<div class="stats" id="stats"></div>
+<section id="overview">
+<div class="bar period"><h2>Активність</h2><div id="ranges"><button data-hours="1">1 год</button><button data-hours="6" class="chosen">6 год</button><button data-hours="24">24 год</button></div></div>
+<div class="charts">
+<article class="panel"><div class="bar"><h3>Швидкість</h3><small><i>↑ Віддача</i> <i>↓ Завантаження</i></small></div><div id="speed"></div></article>
+<article class="panel"><div class="bar"><h3>Лічери</h3><small id="peak"></small></div><div id="audience"></div></article>
+</div>
+<div class="charts">
+<article class="panel"><div class="bar"><h3>Топ роздач</h3><select id="rank" aria-label="Рейтинг роздач"><option value="uploaded">За обсягом віддачі</option><option value="leeches">За лічерами</option><option value="up">За швидкістю</option><option value="ratio">За ratio</option></select></div><div id="leaders"></div></article>
+<article class="panel"><div class="bar"><h3>Активні лічери</h3><select id="order" aria-label="Рейтинг лічерів"><option value="up">За швидкістю</option><option value="uploaded">За отриманим обсягом</option></select></div><div id="peers"></div><small id="peerInfo"></small></article>
+</div>
+<p>Історія за останню добу з кроком в одну хвилину. Рейтинги показують поточні роздачі та підключення. Один лічер може мати кілька підключень.</p>
+</section>
+<section id="library" hidden>
+<div class="panel">
+<div class="bar controls"><input id="search" type="search" placeholder="Пошук за назвою або темою" aria-label="Пошук">
+<select id="filter" aria-label="Відбір роздач"><option value="all">Усі роздачі</option><option value="old">Замінені</option><option value="active">З лічерами</option><option value="loading">Завантажуються</option></select></div>
+<div class="scroll"><table><thead><tr><th>Назва / тема</th><th>Стан</th><th>Розмір</th><th>Ratio</th><th>Сіди / лічери</th><th>↓ / ↑</th><th>Керування</th></tr></thead><tbody id="list"></tbody></table></div>
+<p id="empty"></p></div>
+<p>Лічери — поточні підключення на всіх керованих роздачах. Зняття торента зберігає файли.</p>
+</section>
+<section id="topics" hidden><div class="panel">
+<form id="watch" class="controls"><input name="topic" placeholder="Номер теми, наприклад t12345" required pattern="t?[0-9]{1,12}"><button class="primary">Стежити</button></form>
+<div id="watches"></div></div></section>
+<section id="prefs" hidden><form id="settings" class="panel">
+<div class="fields">
+<label>Інтервал перевірок, хв<input type="number" name="poll_minutes" min="5" max="10080" required></label>
+<label>Мінімальний ratio<input type="number" name="min_seed_ratio" min="0" step="any" required></label>
+<label>Ліміт, ГіБ<input type="number" name="torrent_limit_gb" min="1" step="any" required></label>
+<label>Попередження, ГіБ<input type="number" name="torrent_warning_gb" min="0" step="any" required></label>
+</div>
+<label><input type="checkbox" name="auto_add_new"> Додавати нові теми з RSS</label>
+<label><input type="checkbox" name="auto_update"> Оновлювати керовані роздачі</label>
+<label><input type="checkbox" name="watchlist_auto_add"> Додавати торенти зі спостереження</label>
+<label><input type="checkbox" name="watchlist_auto_update"> Оновлювати теми зі спостереження</label>
+<label><input type="checkbox" name="auto_remove_superseded"> Автоматично знімати замінені торенти без видалення файлів</label>
+<p>Заміна чекає завершення нової версії, мінімального ratio старої та нульової швидкості віддачі. Режим симуляції змінюється в .env.</p>
+<button class="primary">Зберегти</button> <span id="saved" role="status"></span></form></section>
+</main></body></html>

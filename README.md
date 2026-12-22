@@ -2,6 +2,10 @@
 
 Модульний менеджер роздач для qBittorrent + Toloka RSS.
 
+## Домашній сервер
+
+[Запуск через Docker Compose, перенесення manager.db, вебпанель та правила заміни](SERVER.md). Для сервера використовуй .env.server.example.
+
 ## Структура
 
 ```text
@@ -99,7 +103,7 @@ s01
 
 ## Важливо про оновлення torrent
 
-`AUTO_UPDATE=true` додає нову версію оновленого torrent, але `REMOVE_OLD_ON_UPDATE=false` за замовчуванням навмисно залишає стару роздачу. Автоматично видаляти стару роздачу з файлами небезпечно. Спочатку перевір систему в такому режимі.
+`AUTO_UPDATE=true` додає нову версію теми. Для спостереження діє `WATCHLIST_AUTO_UPDATE` або окремий прапорець теми. `AUTO_REMOVE_SUPERSEDED=false` залишає попередню версію в клієнті. Коли опцію ввімкнено, повний цикл прибирає лише підтверджені замінені роздачі після завершення обох версій, досягнення мінімального ratio і зупинки віддачі старої версії. Файли залишаються на диску.
 
 
 ## Retag safety
@@ -193,6 +197,32 @@ python main.py --analyze-topic 699103
 ```
 
 
-### Retention safety guards
+### Retention candidate rules
+Retention uses qBittorrent + SQLite only. RSS/Toloka are not consulted when building the local cleanup candidate list. A managed torrent becomes a candidate only when all of these are true:
 
-TrabBit will never propose a managed torrent for retention deletion while its qBittorrent ratio is below `MIN_SEED_RATIO` (default `0.15`). By default it also never proposes a torrent that currently has active leechers (`RETENTION_PROTECT_ACTIVE_LEECHERS=true`). These are hard guards, not score bonuses/penalties.
+- `ratio >= MIN_SEED_RATIO` (default `0.15`).
+- `ratio <= RETENTION_CANDIDATE_MAX_RATIO` (default `1.0`). Higher-ratio torrents are kept.
+- Current connected leechers are `<= RETENTION_MAX_LEECHERS` (default `1`). More than 1 is a hard protection.
+- The torrent is at least `RETENTION_MIN_AGE_DAYS` old (default `7`) **or** has had no recorded qBittorrent transfer activity for `RETENTION_MIN_INACTIVITY_DAYS` (default `7`).
+- Active watchlist topics are always protected.
+
+qBittorrent exposes `last_activity` as the last time a chunk was downloaded or uploaded. It does not provide a per-torrent timestamp meaning exactly "the last leecher disconnected", so TrabBit uses `last_activity` only as an inactivity signal.
+
+`Popularity` is shown in reports but is no longer used as an eligibility rule.
+
+### Retention environment
+
+Recommended values for the current retention model:
+
+```env
+RETENTION_SCAN_ENABLED=true
+RETENTION_MIN_AGE_DAYS=7
+RETENTION_MIN_INACTIVITY_DAYS=7
+RETENTION_CANDIDATE_MAX_RATIO=1.0
+RETENTION_MAX_LEECHERS=1
+MIN_SEED_RATIO=0.15
+```
+
+`RETENTION_SCORE_THRESHOLD` and `RETENTION_PROTECT_ACTIVE_LEECHERS` remain accepted for compatibility with older `.env` files, but they no longer decide candidate eligibility.
+
+Retention scanning trigger: the automatic cycle runs the candidate scan when either `TORRENT_WARNING_GB` is reached or `TORRENT_LIMIT_GB` is reached/exceeded. Lowering `TORRENT_LIMIT_GB` below the current managed usage therefore triggers cleanup consideration immediately, even if `TORRENT_WARNING_GB` is still higher. Actual deletion remains user-confirmed through the tray retention review.
