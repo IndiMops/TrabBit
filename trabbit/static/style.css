@@ -72,3 +72,11 @@ progress::-webkit-progress-value{background:#129785;border-radius:10px}
 .peer a,.peer small,#peerInfo{display:block;font-size:13px}
 #peerInfo{margin-top:9px}
 @media(max-width:920px){.charts{grid-template-columns:1fr}article{padding:15px}nav{gap:2px;flex-wrap:wrap}nav button{font-size:13px;padding:7px}.stats{grid-template-columns:1fr 1fr}}
+
+#settings details{border-top:1px solid #dae4ea;margin:14px 0;padding-top:12px}
+summary{font-weight:600;cursor:pointer;margin-bottom:10px}
+.fields label{min-width:0}
+.simulation{background:#e4f6f1;padding:12px;border-radius:8px;margin-top:12px}
+#results td:nth-child(4){white-space:normal;min-width:160px}
+#noResults{text-align:center}
+#noResults:empty{display:none}

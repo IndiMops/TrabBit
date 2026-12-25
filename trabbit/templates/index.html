@@ -2,10 +2,10 @@
 <html lang="uk"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TrabBit · Огляд</title>
-<link rel="stylesheet" href="/static/style.css"><script defer src="/static/app.js"></script>
-<script defer src="/static/overview.js"></script></head><body>
+<link rel="stylesheet" href="/static/style.css"><script defer src="/static/app.js?v=3"></script>
+<script defer src="/static/overview.js?v=3"></script></head><body>
 <header><div class="wrap bar"><strong><span>◈</span> TrabBit</strong>
-<nav><button data-tab="overview" class="active">Головна</button><button data-tab="library">Роздачі</button><button data-tab="topics">Спостереження</button><button data-tab="prefs">Параметри</button></nav>
+<nav><button data-tab="overview" class="active">Головна</button><button data-tab="library">Роздачі</button><button data-tab="decisions">Рішення</button><button data-tab="topics">Спостереження</button><button data-tab="prefs">Параметри</button></nav>
 <small id="mode"></small></div></header>
 <main class="wrap">
 <div class="bar heading"><div><h1 id="title">Огляд</h1><div id="status" role="status">Підключення…</div></div>
@@ -32,10 +32,18 @@
 <p id="empty"></p></div>
 <p>Лічери — поточні підключення на всіх керованих роздачах. Зняття торента зберігає файли.</p>
 </section>
+<section id="decisions" hidden>
+<div class="panel"><div class="controls"><h2>Останні рішення</h2><input type="search" id="findDecision" placeholder="Назва, тема або рішення" aria-label="Пошук рішень"></div>
+<div class="scroll"><table><thead><tr><th>Тема Toloka</th><th>Джерело</th><th>Розмір</th><th>Рішення</th><th>Перевірено</th></tr></thead><tbody id="results"></tbody></table></div>
+<p id="noResults"></p></div>
+<p>До 200 останніх результатів за темами. Після зміни правил запусти перевірку, щоб оновити рішення.</p></section>
 <section id="topics" hidden><div class="panel">
 <form id="watch" class="controls"><input name="topic" placeholder="Номер теми, наприклад t12345" required pattern="t?[0-9]{1,12}"><button class="primary">Стежити</button></form>
 <div id="watches"></div></div></section>
 <section id="prefs" hidden><form id="settings" class="panel">
+<h3>Режим роботи</h3>
+<label class="simulation"><input type="checkbox" name="dry_run"> Симуляція (DRY_RUN)</label>
+<p>У симуляції TrabBit записує рішення без змін у qBittorrent. Для перевірки нових тем увімкни також додавання з RSS.</p>
 <div class="fields">
 <label>Інтервал перевірок, хв<input type="number" name="poll_minutes" min="5" max="10080" required></label>
 <label>Мінімальний ratio<input type="number" name="min_seed_ratio" min="0" step="any" required></label>
@@ -47,6 +55,29 @@
 <label><input type="checkbox" name="watchlist_auto_add"> Додавати торенти зі спостереження</label>
 <label><input type="checkbox" name="watchlist_auto_update"> Оновлювати теми зі спостереження</label>
 <label><input type="checkbox" name="auto_remove_superseded"> Автоматично знімати замінені торенти без видалення файлів</label>
-<p>Заміна чекає завершення нової версії, мінімального ratio старої та нульової швидкості віддачі. Режим симуляції змінюється в .env.</p>
+<p>Заміна чекає завершення нової версії, мінімального ratio старої та нульової швидкості віддачі.</p>
+<label><input type="checkbox" name="readd_missing"> Повторно додавати відсутні торенти з RSS</label>
+<details open><summary>Сховище та позначки qBittorrent</summary>
+<div class="fields">
+<label>Шлях у qBittorrent<input name="qbit_base_path" required></label>
+<label>Старі категорії через кому<input name="legacy_managed_categories"></label>
+<label>Тег керованих торентів<input name="managed_tag" required></label>
+<label>Тег виключення<input name="ignore_tag" required></label>
+</div><p>Зміна тегів і категорій змінить перелік керованих торентів. Шлях застосовується до нових завантажень.</p></details>
+<details><summary>Запити до Toloka</summary><div class="fields">
+<label>Пауза між запитами, с<input name="toloka_request_delay" type="number" min="0" max="600" step="any" required></label>
+<label>Тайм-аут, с<input name="request_timeout" type="number" min="1" max="600" required></label>
+<label>Повторні спроби<input name="toloka_max_retries" type="number" min="0" max="20" required></label>
+<label>Ліміт помилок 429 поспіль<input name="toloka_max_consecutive_429" type="number" min="1" max="50" required></label>
+</div></details>
+<details><summary>Пошук кандидатів на очищення</summary>
+<label><input type="checkbox" name="retention_scan_enabled"> Оцінювати роздачі, коли бракує місця</label>
+<div class="fields">
+<label>Мінімальний вік, днів<input name="retention_min_age_days" type="number" min="0" max="36500" required></label>
+<label>Без активності, днів<input name="retention_min_inactivity_days" type="number" min="0" max="36500" required></label>
+<label>Максимальний ratio<input name="retention_candidate_max_ratio" type="number" min="0.15" max="1000" step="any" required></label>
+<label>Максимум лічерів<input name="retention_max_leechers" type="number" min="0" max="10000" required></label>
+</div></details>
+<p>Збережені зміни діють із наступного циклу. Поточна перевірка завершується зі старими параметрами.</p>
 <button class="primary">Зберегти</button> <span id="saved" role="status"></span></form></section>
 </main></body></html>

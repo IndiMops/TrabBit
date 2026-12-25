@@ -24,7 +24,7 @@ class Revisions(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.settings = replace(load_settings("missing.env"), db_path=Path(directory.name)/"test.db",
-                                auto_add_new=True, auto_update=True, watchlist_auto_update=True, dry_run=False,
+                                qbit_base_path=Path("/downloads"), auto_add_new=True, auto_update=True, watchlist_auto_update=True, dry_run=False,
                                 rss_url="mock", auto_remove_superseded=True)
         self.m = m = Manager(self.settings)
         self.addCleanup(m.close)
@@ -125,6 +125,47 @@ class Revisions(unittest.TestCase):
         self.m.toloka.fetch_meta.return_value = None
         self.m.run_cycle()
         self.m.qbit.delete_torrent.assert_not_called()
+
+    def test_empty_dry_dashboard(self):
+        self.live.clear()
+        self.m.settings = replace(self.settings, dry_run=True, auto_add_new=False)
+        self.meta.topic_id = "42"
+        self.m.toloka.fetch_rss.return_value.entries = [dict(link="https://toloka.to/t42")]
+        self.m.process_rss()
+        service = Service(self.m.settings)
+        client = create_app(service, "test-password").test_client()
+        headers = {"X-TrabBit": "1"}
+        auth = dict(auth=("admin", "test-password"), headers=headers)
+        with patch("trabbit.manager.QBitClient", return_value=self.m.qbit):
+            data = client.get("/api", **auth).get_json()
+            self.assertEqual(data["rows"], [])
+            self.assertTrue(data["dry"])
+            self.assertIn("new_topic", [r["status"] for r in data["decisions"]])
+            values = data["settings"]
+            html = client.get("/", **auth).get_data(as_text=True)
+            for key in values:
+                self.assertIn(f'name="{key}"', html)
+            self.assertFalse({"rss_url","qbit_password","toloka_password","qbit_host"} & values.keys())
+            values.update(auto_add_new=True, legacy_managed_categories="A, B")
+            self.assertEqual(client.post("/api/settings", json=values, **auth).status_code, 200)
+            self.m.settings = Service(self.settings).settings()
+            self.assertEqual(self.m.settings.legacy_managed_categories, ("A","B"))
+            self.m.settings = service.settings()
+            self.m.qbit.add_torrent.side_effect = None
+            self.m.process_rss()
+            data = client.get("/api", **auth).get_json()
+            self.assertIn("dry_run_would_add", [r["status"] for r in data["decisions"]])
+            self.assertTrue(self.m.qbit.add_torrent.call_args.kwargs["dry_run"])
+            values["dry_run"] = False
+            self.assertEqual(client.post("/api/settings", json=values, **auth).status_code, 403)
+            headers["X-Confirm-Live"] = "yes"
+            self.assertEqual(client.post("/api/settings", json=values, **auth).status_code, 200)
+            self.assertFalse(Service(service.base).settings().dry_run)
+            values.update(dry_run=True, request_timeout=0)
+            self.assertEqual(client.post("/api/settings", json=values, **auth).status_code, 400)
+            values["request_timeout"] = 30
+            self.assertEqual(client.post("/api/settings", json=values, **auth).status_code, 200)
+            self.assertTrue(service.settings().dry_run)
 
     def test_dashboard(self):
         service = Service(self.settings)

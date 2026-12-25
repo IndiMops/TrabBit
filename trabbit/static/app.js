@@ -58,13 +58,55 @@ function render() {
     action(controls, stopped ? 'Запустити' : 'Пауза', stopped ? 'start' : 'stop', {hash:t.hash});
     action(controls, 'Зняти', 'remove', {hash:t.hash}, 'Зняти «' + t.name + '» з qBittorrent? Файли залишаться на диску.');
   }
-  if (!$('list').children.length) $('empty').textContent = 'Роздач не знайдено';
+  if (!$('list').children.length) $('empty').textContent = state.rows.length ? 'Роздач не знайдено' :
+    'У qBittorrent немає керованих роздач. Результати перевірок дивись у вкладці «Рішення».';
 }
+function showDecisions() {
+  const labels = {
+    dry_run_would_add:'Симуляція · додав би', dry_run_would_update:'Симуляція · оновив би',
+    new_topic:'Пропущено · автододавання вимкнене', new_not_added:'Пропущено · нова тема',
+    storage_limit:'Не вистачає ліміту', qbit_add_error:'Додавання не підтверджено',
+    present:'У qBittorrent', added:'Додано', ignored:'Виключено', deleted:'Раніше знято',
+    known_but_missing:'Відсутній у клієнті', updated_topic:'Пропущено · оновлена тема',
+    unchanged:'Без змін', updated:'Тему оновлено', no_torrent_url:'Посилання не знайдено'
+  };
+  const query = $('findDecision').value.trim().toLowerCase();
+  $('results').replaceChildren();
+  for (const row of state?.decisions || []) {
+    const label = labels[row.status] || row.status || '—';
+    if (!(row.title+' t'+row.topic+' '+label).toLowerCase().includes(query)) continue;
+    const tr = node($('results'),'tr','');
+    const name = node(tr,'td','');
+    topicLink(name,row);
+    node(name,'small','t'+row.topic);
+    node(tr,'td',row.source);
+    node(tr,'td',row.size == null ? '—' : size(row.size));
+    node(tr,'td',label);
+    node(tr,'td',new Date(row.seen).toLocaleString('uk-UA'));
+  }
+  $('noResults').textContent = $('results').children.length ? '' : 'Рішень не знайдено';
+}
+$('findDecision').oninput = showDecisions;
+let requestId = 0;
 async function refresh() {
+  const id = ++requestId;
+  let problem = 'Немає зв’язку з API. Перевір підключення або онови сторінку.';
   try {
     const response = await fetch('/api');
-    if (!response.ok) throw Error();
-    state = await response.json();
+    if (response.redirected || [401,403].includes(response.status)) {
+      problem = 'Потрібен повторний вхід. Онови сторінку.';
+      throw Error();
+    }
+    if (!response.ok) {
+      problem = 'Помилка API · HTTP ' + response.status;
+      throw Error();
+    }
+    problem = 'API повернув неочікувану відповідь. Перевір авторизацію.';
+    const data = await response.json();
+    if (id !== requestId) return;
+    state = data;
+    problem = 'Дані отримано, але сталася помилка відображення. Онови сторінку.';
+    showDecisions();
     $('mode').textContent = state.demo ? 'ДЕМО · тестові дані' : state.dry ? 'Симуляція · DRY_RUN' : 'Робочий режим';
     $('status').textContent = state.status + (state.finished ? ' · ' + new Date(state.finished).toLocaleString('uk-UA') : '');
     $('run').disabled = state.busy;
@@ -87,14 +129,17 @@ async function refresh() {
     if (!state.watches.length) node($('watches'), 'div', 'Додайте тему Toloka для регулярної перевірки.', 'topic');
     render();
     overview();
-  } catch { $('status').textContent = 'Не вдалося отримати дані TrabBit'; }
+  } catch (err) {
+    if (id === requestId) $('status').textContent = problem;
+    console.error(err);
+  }
 }
-async function post(command, data = {}) {
+async function post(command, data = {}, headers = {}) {
   $('error').hidden = true;
   try {
-    const response = await fetch('/api/' + command, {method:'POST', headers:{'Content-Type':'application/json','X-TrabBit':'1'},body:JSON.stringify(data)});
+    const response = await fetch('/api/' + command, {method:'POST', headers:{'Content-Type':'application/json','X-TrabBit':'1',...headers},body:JSON.stringify(data)});
     if (!response.ok) throw Error(({409:'Зачекайте завершення перевірки.',400:'Перевірте значення полів та ліміт.',403:'Дію заборонено.'})[response.status] || 'Дія не виконана. Перевірте журнал.');
-    if (command === 'settings') $('saved').textContent = 'Збережено';
+    if (command === 'settings') { initialized = false; $('saved').textContent = 'Збережено'; }
     if (command === 'watch') $('watch').reset();
     await refresh();
   } catch (e) {
@@ -112,9 +157,11 @@ $('settings').onsubmit = event => {
   const values = {};
   for (const key of Object.keys(state.settings)) {
     const input = event.target.elements[key];
-    values[key] = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
+    values[key] = input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value.trim();
   }
-  post('settings', values);
+  const live = state.dry && !values.dry_run;
+  if (live && !confirm('Вимкнути симуляцію? З наступного циклу TrabBit зможе змінювати роздачі відповідно до вибраних правил.')) return;
+  post('settings', values, live ? {'X-Confirm-Live':'yes'} : {});
 };
 for (const button of document.querySelectorAll('nav button')) button.onclick = () => {
   for (const tab of document.querySelectorAll('nav button')) tab.classList.toggle('active', button === tab);

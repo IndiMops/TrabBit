@@ -7,6 +7,7 @@ import re
 import threading
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 from datetime import datetime, timezone
 
 from flask import Flask, Response, abort, jsonify, render_template, request
@@ -19,13 +20,29 @@ from .manager import Manager
 
 log = logging.getLogger(__name__)
 FLAGS = ("auto_add_new", "auto_update", "watchlist_auto_add",
-         "watchlist_auto_update", "auto_remove_superseded")
+         "watchlist_auto_update", "auto_remove_superseded", "dry_run",
+         "readd_missing", "retention_scan_enabled")
+TEXT = ("managed_tag", "ignore_tag", "legacy_managed_categories", "qbit_base_path")
+INTEGERS = {"poll_minutes", "toloka_max_retries", "toloka_max_consecutive_429",
+            "request_timeout", "retention_min_age_days", "retention_min_inactivity_days",
+            "retention_max_leechers"}
 RANGES = {"poll_minutes": (5, 10080), "torrent_limit_gb": (1, 1000000),
-          "torrent_warning_gb": (0, 1000000), "min_seed_ratio": (0, 1000)}
+          "torrent_warning_gb": (0, 1000000), "min_seed_ratio": (0, 1000),
+          "toloka_request_delay": (0, 600), "toloka_max_retries": (0, 20),
+          "toloka_max_consecutive_429": (1, 50), "request_timeout": (1, 600),
+          "retention_min_age_days": (0, 36500), "retention_min_inactivity_days": (0, 36500),
+          "retention_candidate_max_ratio": (0.15, 1000), "retention_max_leechers": (0, 10000)}
+
+
+def public_settings(settings):
+    values = {k: getattr(settings, k) for k in (*FLAGS, *RANGES, *TEXT)}
+    values["qbit_base_path"] = str(settings.qbit_base_path)
+    values["legacy_managed_categories"] = ", ".join(settings.legacy_managed_categories)
+    return values
 
 
 def validate(values):
-    if not isinstance(values, dict) or set(values) != set(FLAGS).union(RANGES):
+    if not isinstance(values, dict) or set(values) != set(FLAGS).union(RANGES, TEXT):
         abort(400)
     for name in FLAGS:
         if type(values[name]) is not bool:
@@ -34,7 +51,18 @@ def validate(values):
         value = values[name]
         if type(value) not in (float, int) or not low <= value <= high:
             abort(400)
-    if type(values["poll_minutes"]) is not int or values["torrent_warning_gb"] > values["torrent_limit_gb"]:
+    if any(type(values[k]) is not int for k in INTEGERS):
+        abort(400)
+    for k in TEXT:
+        if not isinstance(values[k], str) or len(values[k]) > 512 or not values[k].isprintable():
+            abort(400)
+        values[k] = values[k].strip()
+    if any(not values[k] or "," in values[k] for k in ("managed_tag", "ignore_tag")):
+        abort(400)
+    path = Path(values["qbit_base_path"])
+    if not path.is_absolute() or ".." in path.parts or values["managed_tag"] == values["ignore_tag"]:
+        abort(400)
+    if values["torrent_warning_gb"] > values["torrent_limit_gb"]:
         abort(400)
 
 
@@ -52,7 +80,13 @@ class Service:
 
     def settings(self):
         with closing(Database(self.base.db_path)) as db:
-            return replace(self.base, **json.loads(db.get_meta("web_settings") or "{}"))
+            overrides = json.loads(db.get_meta("web_settings") or "{}")
+        if "qbit_base_path" in overrides:
+            overrides["qbit_base_path"] = Path(overrides["qbit_base_path"])
+        if "legacy_managed_categories" in overrides:
+            overrides["legacy_managed_categories"] = tuple(
+                name.strip() for name in overrides["legacy_managed_categories"].split(",") if name.strip())
+        return replace(self.base, **overrides)
 
     def run(self):
         while True:
@@ -126,9 +160,21 @@ def create_app(service, password):
     @app.get("/api")
     def status():
         settings = service.settings()
-        values = {k: getattr(settings, k) for k in (*FLAGS, *RANGES)}
+        values = public_settings(settings)
         with closing(Manager(settings)) as manager:
             traffic = stats.history(manager.db)
+            decisions = [dict(row) for row in manager.db.conn.execute("""
+                SELECT topic_id AS topic, title, size_bytes AS size, status, last_seen AS seen, 'RSS' AS source
+                FROM rss_items WHERE topic_id IS NOT NULL
+                UNION ALL
+                SELECT topic_id, title, last_size_bytes, last_status, last_checked, 'Спостереження'
+                FROM watchlist WHERE enabled=1 AND last_checked IS NOT NULL
+                UNION ALL
+                SELECT topic_id, title, size_bytes, status, last_seen_at, 'Оновлення'
+                FROM managed_torrents WHERE source='managed-update'
+                  AND status IN ('dry_run_would_add','storage_limit','qbit_add_error')
+                ORDER BY seen DESC LIMIT 200
+            """)]
             watches = [dict(topic=r["topic_id"], title=r["title"], status=r["last_status"])
                        for r in manager.db.list_watch(enabled_only=True)]
             try:
@@ -137,7 +183,7 @@ def create_app(service, password):
             except Exception:
                 log.exception("qBittorrent")
                 rows = None
-        return jsonify(traffic=traffic, peers=service.peers, demo=service.demo,
+        return jsonify(decisions=decisions, traffic=traffic, peers=service.peers, demo=service.demo,
                        toloka=settings.toloka_base_url, rows=rows, watches=watches, settings=values, dry=settings.dry_run,
                        status=service.status, busy=service.lock.locked(), finished=service.finished)
 
@@ -153,8 +199,15 @@ def create_app(service, password):
             settings = service.settings()
             if action == "settings":
                 validate(data)
+                if settings.dry_run and not data["dry_run"] and request.headers.get("X-Confirm-Live") != "yes":
+                    abort(403)
                 with closing(Database(settings.db_path)) as db:
-                    db.set_meta("web_settings", json.dumps(data))
+                    previous = json.loads(db.get_meta("web_settings") or "{}")
+                    # Preserve environment defaults until explicitly edited.
+                    for key, value in public_settings(settings).items():
+                        if data[key] != value:
+                            previous[key] = data[key]
+                    db.set_meta("web_settings", json.dumps(previous))
                 service.reschedule.set()
                 service.wake.set()
             elif action == "run":
