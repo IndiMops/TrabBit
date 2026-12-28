@@ -2,14 +2,24 @@
 <html lang="uk"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TrabBit · Огляд</title>
-<link rel="stylesheet" href="/static/style.css"><script defer src="/static/app.js?v=3"></script>
+<link rel="stylesheet" href="/static/style.css?v=4"><script defer src="/static/app.js?v=4"></script>
 <script defer src="/static/overview.js?v=3"></script></head><body>
 <header><div class="wrap bar"><strong><span>◈</span> TrabBit</strong>
 <nav><button data-tab="overview" class="active">Головна</button><button data-tab="library">Роздачі</button><button data-tab="decisions">Рішення</button><button data-tab="topics">Спостереження</button><button data-tab="prefs">Параметри</button></nav>
 <small id="mode"></small></div></header>
 <main class="wrap">
 <div class="bar heading"><div><h1 id="title">Огляд</h1><div id="status" role="status">Підключення…</div></div>
-<button class="primary" id="run">↻ Перевірити Toloka</button></div>
+<div class="bar">
+<a class="qbit-link" id="qbit-link" href="{{ qbit_url }}" target="_blank" rel="noopener noreferrer"
+   title="Відкрити вебінтерфейс qBittorrent у новій вкладці">qBittorrent ↗</a>
+<button class="primary" id="run">↻ Перевірити Toloka</button>
+</div></div>
+{% if ssh_hint %}
+<details id="ssh-help" hidden><summary>Як підключитися до qBittorrent через SSH</summary>
+<p>На своєму ПК виконай команду, підставивши логін та адресу сервера. Залиш термінал відкритим і натисни qBittorrent ще раз.</p>
+<code>ssh -N -L 18080:127.0.0.1:8080 user@server</code>
+</details>
+{% endif %}
 <p id="error" role="alert" hidden></p>
 <div class="stats" id="stats"></div>
 <section id="overview">
@@ -26,7 +36,7 @@
 </section>
 <section id="library" hidden>
 <div class="panel">
-<div class="bar controls"><input id="search" type="search" placeholder="Пошук за назвою або темою" aria-label="Пошук">
+<div class="bar controls"><input id="search" type="search" placeholder="Назва, тема, стан або шлях" aria-label="Пошук">
 <select id="filter" aria-label="Відбір роздач"><option value="all">Усі роздачі</option><option value="old">Замінені</option><option value="active">З лічерами</option><option value="loading">Завантажуються</option></select></div>
 <div class="scroll"><table><thead><tr><th>Назва / тема</th><th>Стан</th><th>Розмір</th><th>Ratio</th><th>Сіди / лічери</th><th>↓ / ↑</th><th>Керування</th></tr></thead><tbody id="list"></tbody></table></div>
 <p id="empty"></p></div>
@@ -59,7 +69,8 @@
 <label><input type="checkbox" name="readd_missing"> Повторно додавати відсутні торенти з RSS</label>
 <details open><summary>Сховище та позначки qBittorrent</summary>
 <div class="fields">
-<label>Шлях у qBittorrent<input name="qbit_base_path" required></label>
+<label>Шлях у контейнері qBittorrent<input name="qbit_base_path" required>
+<small>У типовому Compose каталог DOWNLOADS_DIR доступний як /downloads.</small></label>
 <label>Старі категорії через кому<input name="legacy_managed_categories"></label>
 <label>Тег керованих торентів<input name="managed_tag" required></label>
 <label>Тег виключення<input name="ignore_tag" required></label>

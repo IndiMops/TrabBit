@@ -167,6 +167,17 @@ class Revisions(unittest.TestCase):
             self.assertEqual(client.post("/api/settings", json=values, **auth).status_code, 200)
             self.assertTrue(service.settings().dry_run)
 
+    def test_browser_link(self):
+        client = create_app(Service(self.settings), "test-password").test_client()
+        for url, expected in [("", "http://127.0.0.1:18080/"),
+                              ("https://example.org/qbit/", "https://example.org/qbit/"),
+                              ("javascript:alert(1)", "http://127.0.0.1:18080/"),
+                              ("https://admin:secret@example.org", "http://127.0.0.1:18080/")]:
+            with patch.dict("os.environ", QBIT_WEB_URL=url):
+                html = client.get("/", auth=("admin","test-password")).get_data(as_text=True)
+                self.assertIn(f'href="{expected}" target="_blank" rel="noopener noreferrer"', html)
+                self.assertNotIn("admin:secret", html)
+
     def test_dashboard(self):
         service = Service(self.settings)
         client = create_app(service, "test-password").test_client()
@@ -178,7 +189,9 @@ class Revisions(unittest.TestCase):
         self.assertEqual(client.post("/api/run", json={}, **auth).status_code, 403)
         auth["headers"] = {"X-TrabBit":"1"}
         with patch("trabbit.manager.QBitClient", return_value=self.m.qbit):
+            self.live[OLD].save_path = "/downloads/Toloka"
             data = client.get("/api", **auth).get_json()
+            self.assertEqual(data["rows"][0]["save_path"], "/downloads/Toloka")
             self.assertEqual(data["rows"][0]["leeches"], 5)
             settings = data["settings"]
             settings["poll_minutes"] = 45

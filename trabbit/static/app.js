@@ -19,6 +19,15 @@ function action(parent, label, command, payload, warning = '') {
     if (!warning || confirm(warning)) post(command, payload);
   };
 }
+const torrentStates = {
+  queuedDL: 'У черзі', stalledDL: 'Очікує даних', downloading: 'Завантажується',
+  error: 'Помилка', missingFiles: 'Файли відсутні', checkingDL: 'Перевірка файлів',
+  stoppedDL: 'Зупинено', pausedDL: 'Пауза', metaDL: 'Очікує метаданих'
+};
+$('qbit-link').addEventListener('click', () => {
+  const help = $('ssh-help');
+  if (help) { help.hidden = false; help.open = true; }
+});
 function render() {
   if (!state) return;
   $('list').replaceChildren();
@@ -40,7 +49,7 @@ function render() {
   const query = $('search').value.trim().toLowerCase();
   const filter = $('filter').value;
   for (const t of state.rows) {
-    if (!(t.name + ' t' + t.topic).toLowerCase().includes(query)) continue;
+    if (![t.name, 't'+t.topic, t.state, torrentStates[t.state], t.save_path].join(' ').toLowerCase().includes(query)) continue;
     if (filter === 'old' && !t.old || filter === 'active' && t.leeches <= 0 || filter === 'loading' && t.progress >= 1) continue;
     const tr = node($('list'), 'tr', '', t.old ? 'old' : '');
     const cell = text => node(tr, 'td', text);
@@ -48,7 +57,9 @@ function render() {
     topicLink(name,t);
     name.title = t.hash;
     node(name, 'small', (t.topic ? 't' + t.topic : '') + (t.old ? ' · Замінено · ' + t.note : ''));
-    node(cell(t.state), 'small', (100*t.progress).toFixed(1) + '%');
+    if (t.save_path) node(name, 'small', t.save_path);
+    const status = cell(torrentStates[t.state] || t.state);
+    node(status, 'small', (torrentStates[t.state] ? t.state + ' · ' : '') + (100*t.progress).toFixed(1) + '%');
     cell(size(t.size));
     node(cell(t.ratio.toFixed(2)), 'small', '↑ ' + size(t.uploaded));
     cell(t.seeds + ' / ' + t.leeches);

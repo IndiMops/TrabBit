@@ -8,6 +8,7 @@ import threading
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 
 from flask import Flask, Response, abort, jsonify, render_template, request
@@ -125,11 +126,31 @@ def snapshot(manager):
         note = ""
         if old:
             note = manager.revision_blocker(t, live.get(current.get(topic))) or "Готова до зняття"
-        rows.append(dict(hash=key, topic=topic, name=t.name, state=t.state,
+        rows.append(dict(save_path=getattr(t, "save_path", ""), hash=key, topic=topic, name=t.name, state=t.state,
                          size=t.total_size, progress=t.progress, ratio=t.ratio,
                          seeds=t.num_seeds, leeches=t.num_leechs, up=t.upspeed,
                          down=t.dlspeed, uploaded=t.uploaded, old=old, note=note))
     return rows
+
+
+DEFAULT_QBIT_WEB_URL = "http://127.0.0.1:18080/"
+
+
+def qbit_web_url():
+    # The Docker API host is not a browser destination.
+    url = os.getenv("QBIT_WEB_URL", "").strip()
+    if not url:
+        return DEFAULT_QBIT_WEB_URL
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme in {"http", "https"} and parts.hostname and
+                parts.username is None and not parts.query and not parts.fragment and
+                not re.search(r"[\\\s]", url) and parts.port != 0):
+            return url
+    except ValueError:
+        pass
+    log.warning("Invalid QBIT_WEB_URL, using local SSH tunnel")
+    return DEFAULT_QBIT_WEB_URL
 
 
 def create_app(service, password):
@@ -155,7 +176,8 @@ def create_app(service, password):
 
     @app.get("/")
     def home():
-        return render_template("index.html")
+        url = qbit_web_url()
+        return render_template("index.html", qbit_url=url, ssh_hint=url == DEFAULT_QBIT_WEB_URL)
 
     @app.get("/api")
     def status():
