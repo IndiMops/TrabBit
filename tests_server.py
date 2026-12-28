@@ -239,3 +239,32 @@ class DashboardStats(unittest.TestCase):
             record(db,{OLD:t,NEW:torrent(NEW)},minute)
         self.assertEqual(history(db),[(now-1439,300,200,10),(now,300,200,10)])
         self.assertEqual(db.conn.execute("SELECT COUNT(*) FROM traffic").fetchone()[0],2)
+
+
+class DiskWarnings(unittest.TestCase):
+    def test_only_current_errors_with_recent_logs(self):
+        from time import time
+        from trabbit.web import annotate_errors
+        client = Mock()
+        rows = [dict(name=name, state=state) for name, state in
+                [('A', 'error'), ('B', 'error'), ('C', 'downloading'), ('D', 'missingFiles')]]
+        client.log_main.return_value = [
+            dict(timestamp=time() - age,
+                 message=f'File error alert. Torrent: "{name}". File: "/private". Reason: "Permission denied"')
+            for name, age in [('A', 0), ('B', 7200), ('C', 0)]]
+        annotate_errors(rows, client)
+        self.assertIn('прав доступу', rows[0]['warning'])
+        self.assertNotIn('private', rows[0]['warning'])
+        self.assertNotIn('прав доступу', rows[1]['warning'])
+        self.assertNotIn('warning', rows[2])
+        self.assertIn('відсутні', rows[3]['warning'])
+
+    def test_log_failure_and_recovery(self):
+        from trabbit.web import annotate_errors
+        client = Mock()
+        client.log_main.side_effect = RuntimeError()
+        rows = [dict(name='A', state='error')]
+        annotate_errors(rows, client)
+        self.assertIn('журнал', rows[0]['warning'])
+        annotate_errors([dict(name='A', state='queuedDL')], client)
+        client.log_main.assert_called_once()

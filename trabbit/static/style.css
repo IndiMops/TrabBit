@@ -83,3 +83,6 @@ summary{font-weight:600;cursor:pointer;margin-bottom:10px}
 .qbit-link{padding:9px 13px;border:1px solid #a2c2bb;background:white;border-radius:8px;font-weight:600}
 #ssh-help{padding:14px 16px;margin-bottom:16px;border-radius:10px;background:#e1f2ef;overflow-wrap:anywhere}
 #ssh-help summary{margin:0}
+
+#disk-alert { margin: 1rem 0; padding: 1rem; border: 1px solid #edaaa2; border-radius: 12px; background: #fff3ef; color: #85281c; overflow-wrap: anywhere; }
+#disk-alert ul { margin: .5rem 0 0; padding-left: 1.3rem; max-height: 14rem; overflow: auto; }

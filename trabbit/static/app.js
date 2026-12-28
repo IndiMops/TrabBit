@@ -116,6 +116,20 @@ async function refresh() {
     const data = await response.json();
     if (id !== requestId) return;
     state = data;
+    const alertBox = $('disk-alert');
+    const issues = (data.rows || []).filter(t => t.warning);
+    alertBox.hidden = !issues.length;
+    alertBox.replaceChildren();
+    if (issues.length) {
+      node(alertBox, 'strong', 'Торенти з помилками · ' + issues.length);
+      const list = node(alertBox, 'ul', '');
+      for (const t of issues) {
+        const item = node(list, 'li', '');
+        node(item, 'b', t.name + ' — ');
+        node(item, 'span', t.warning);
+        node(item, 'code', ' ' + (t.save_path || ''));
+      }
+    }
     problem = 'Дані отримано, але сталася помилка відображення. Онови сторінку.';
     showDecisions();
     $('mode').textContent = state.demo ? 'ДЕМО · тестові дані' : state.dry ? 'Симуляція · DRY_RUN' : 'Робочий режим';

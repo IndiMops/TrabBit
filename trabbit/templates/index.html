@@ -2,7 +2,7 @@
 <html lang="uk"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TrabBit · Огляд</title>
-<link rel="stylesheet" href="/static/style.css?v=4"><script defer src="/static/app.js?v=4"></script>
+<link rel="stylesheet" href="/static/style.css?v=5"><script defer src="/static/app.js?v=5"></script>
 <script defer src="/static/overview.js?v=3"></script></head><body>
 <header><div class="wrap bar"><strong><span>◈</span> TrabBit</strong>
 <nav><button data-tab="overview" class="active">Головна</button><button data-tab="library">Роздачі</button><button data-tab="decisions">Рішення</button><button data-tab="topics">Спостереження</button><button data-tab="prefs">Параметри</button></nav>
@@ -20,6 +20,7 @@
 <code>ssh -N -L 18080:127.0.0.1:8080 user@server</code>
 </details>
 {% endif %}
+<div id="disk-alert" role="alert" hidden></div>
 <p id="error" role="alert" hidden></p>
 <div class="stats" id="stats"></div>
 <section id="overview">

@@ -130,7 +130,44 @@ def snapshot(manager):
                          size=t.total_size, progress=t.progress, ratio=t.ratio,
                          seeds=t.num_seeds, leeches=t.num_leechs, up=t.upspeed,
                          down=t.dlspeed, uploaded=t.uploaded, old=old, note=note))
+    annotate_errors(rows, manager.qbit.client)
     return rows
+
+
+def annotate_errors(rows, client):
+    errors = {}
+    for row in rows:
+        if row["state"] == "missingFiles":
+            row["warning"] = "Файли відсутні. Перевір шлях і підключення диска."
+        elif row["state"] == "error":
+            row["warning"] = "Помилка qBittorrent. Перевір журнал, права на запис і вільне місце."
+            errors.setdefault(row["name"], []).append(row)
+    if not errors:
+        return
+    try:
+        entries = client.log_main(normal=False, info=False, warning=True, critical=True)
+        cutoff = datetime.now(timezone.utc).timestamp() - 3600
+        for entry in reversed(entries):
+            if entry["timestamp"] < cutoff:
+                continue
+            message = entry["message"]
+            if not message.startswith('File error alert. Torrent: "'):
+                continue
+            name, sep, detail = message.split('Torrent: "', 1)[1].partition('". File: "')
+            if not sep or name not in errors:
+                continue
+            reason = detail.partition('". Reason: "')[2].lower()
+            cause = next((label for key, label in (
+                ("permission denied", "бракує прав доступу"),
+                ("no space left", "закінчилося місце"),
+                ("read-only file system", "диск доступний лише для читання"),
+                ("input/output error", "збій введення-виведення"),
+                ("disk quota exceeded", "перевищено квоту диска"),
+            ) if key in reason), "перевір шлях, права на запис і вільне місце")
+            for row in errors.pop(name):
+                row["warning"] = "Помилка доступу до файлу або запису на диск — " + cause
+    except Exception:
+        log.warning("Could not read qBittorrent file errors")
 
 
 DEFAULT_QBIT_WEB_URL = "http://127.0.0.1:18080/"
