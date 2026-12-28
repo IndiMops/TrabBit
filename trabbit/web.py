@@ -35,6 +35,36 @@ RANGES = {"poll_minutes": (5, 10080), "torrent_limit_gb": (1, 1000000),
           "retention_candidate_max_ratio": (0.15, 1000), "retention_max_leechers": (0, 10000)}
 
 
+QUEUE_FLAGS = {"queueing_enabled", "dont_count_slow_torrents"}
+QUEUE_LIMITS = {"max_active_downloads", "max_active_torrents"}
+QUEUE_SLOW = {"slow_torrent_dl_rate_threshold", "slow_torrent_inactive_timer"}
+
+
+def queue_settings(client):
+    prefs = client.app_preferences()
+    return {key: prefs[key] for key in QUEUE_FLAGS | QUEUE_LIMITS | QUEUE_SLOW}
+
+
+def validate_queue(data):
+    if type(data.get("queueing_enabled")) is not bool:
+        abort(400)
+    if not data["queueing_enabled"]:
+        if set(data) != {"queueing_enabled"}:
+            abort(400)
+        return
+    if type(data.get("dont_count_slow_torrents")) is not bool:
+        abort(400)
+    numbers = QUEUE_LIMITS | (QUEUE_SLOW if data["dont_count_slow_torrents"] else set())
+    if set(data) != QUEUE_FLAGS | numbers:
+        abort(400)
+    for key in numbers:
+        minimum = 0 if key == "slow_torrent_dl_rate_threshold" else 1
+        if type(data[key]) is not int or not minimum <= data[key] <= 999999:
+            abort(400)
+    if data["max_active_downloads"] > data["max_active_torrents"]:
+        abort(400)
+
+
 def public_settings(settings):
     values = {k: getattr(settings, k) for k in (*FLAGS, *RANGES, *TEXT)}
     values["qbit_base_path"] = str(settings.qbit_base_path)
@@ -242,13 +272,19 @@ def create_app(service, password):
             except Exception:
                 log.exception("qBittorrent")
                 rows = None
-        return jsonify(decisions=decisions, traffic=traffic, peers=service.peers, demo=service.demo,
+            queue = None
+            if rows is not None:
+                try:
+                    queue = queue_settings(manager.qbit.client)
+                except Exception:
+                    log.warning("Could not read qBittorrent queue settings")
+        return jsonify(queue=queue, decisions=decisions, traffic=traffic, peers=service.peers, demo=service.demo,
                        toloka=settings.toloka_base_url, rows=rows, watches=watches, settings=values, dry=settings.dry_run,
                        status=service.status, busy=service.lock.locked(), finished=service.finished)
 
     @app.post("/api/<action>")
     def change(action):
-        lock = service.controls if action in {"stop", "start", "settings"} else service.lock
+        lock = service.controls if action in {"stop", "start", "settings", "queue"} else service.lock
         if not lock.acquire(blocking=False):
             abort(409)
         try:
@@ -269,6 +305,19 @@ def create_app(service, password):
                     db.set_meta("web_settings", json.dumps(previous))
                 service.reschedule.set()
                 service.wake.set()
+            elif action == "queue":
+                if settings.dry_run:
+                    abort(403)
+                validate_queue(data)
+                with closing(Manager(settings)) as manager:
+                    try:
+                        manager.qbit.login()
+                        manager.qbit.client.app_set_preferences(prefs=data)
+                        actual = queue_settings(manager.qbit.client)
+                    except Exception:
+                        abort(502)
+                    if any(actual[key] != value for key, value in data.items()):
+                        abort(502)
             elif action == "run":
                 service.reschedule.clear()
                 service.wake.set()

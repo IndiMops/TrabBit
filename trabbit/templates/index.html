@@ -2,7 +2,7 @@
 <html lang="uk"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TrabBit · Огляд</title>
-<link rel="stylesheet" href="/static/style.css?v=5"><script defer src="/static/app.js?v=5"></script>
+<link rel="stylesheet" href="/static/style.css?v=6"><script defer src="/static/app.js?v=6"></script>
 <script defer src="/static/overview.js?v=3"></script></head><body>
 <header><div class="wrap bar"><strong><span>◈</span> TrabBit</strong>
 <nav><button data-tab="overview" class="active">Головна</button><button data-tab="library">Роздачі</button><button data-tab="decisions">Рішення</button><button data-tab="topics">Спостереження</button><button data-tab="prefs">Параметри</button></nav>
@@ -51,7 +51,29 @@
 <section id="topics" hidden><div class="panel">
 <form id="watch" class="controls"><input name="topic" placeholder="Номер теми, наприклад t12345" required pattern="t?[0-9]{1,12}"><button class="primary">Стежити</button></form>
 <div id="watches"></div></div></section>
-<section id="prefs" hidden><form id="settings" class="panel">
+<section id="prefs" hidden>
+<form id="queue" class="panel">
+<h3>Черга qBittorrent</h3>
+<fieldset id="queue-controls" disabled>
+<label class="simulation"><input type="checkbox" name="queueing_enabled"> Увімкнути чергу</label>
+<p id="queue-off" hidden>Без черги всі незупинені торенти можуть завантажуватися одночасно. Це може збільшити навантаження на диск і мережу.</p>
+<fieldset id="queue-limits">
+<div class="fields">
+<label>Одночасні завантаження<input name="max_active_downloads" type="number" min="1" max="999999" required></label>
+<label>Активні торенти загалом<input name="max_active_torrents" type="number" min="1" max="999999" required></label>
+</div>
+<p>Загальний ліміт охоплює завантаження й роздачі.</p>
+<label><input type="checkbox" name="dont_count_slow_torrents"> Не враховувати повільні торенти в лімітах</label>
+<fieldset id="queue-slow" class="fields">
+<label>Поріг завантаження, КіБ/с<input name="slow_torrent_dl_rate_threshold" type="number" min="0" max="999999" required></label>
+<label>Час без активності, с<input name="slow_torrent_inactive_timer" type="number" min="1" max="999999" required></label>
+</fieldset>
+</fieldset>
+<button class="primary">Застосувати до qBittorrent</button>
+</fieldset>
+<p id="queue-status" role="status">Отримуємо налаштування…</p>
+</form>
+<form id="settings" class="panel">
 <h3>Режим роботи</h3>
 <label class="simulation"><input type="checkbox" name="dry_run"> Симуляція (DRY_RUN)</label>
 <p>У симуляції TrabBit записує рішення без змін у qBittorrent. Для перевірки нових тем увімкни також додавання з RSS.</p>

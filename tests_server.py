@@ -178,6 +178,30 @@ class Revisions(unittest.TestCase):
                 self.assertIn(f'href="{expected}" target="_blank" rel="noopener noreferrer"', html)
                 self.assertNotIn("admin:secret", html)
 
+    def test_queue(self):
+        service = Service(self.settings)
+        client = create_app(service, "test-password").test_client()
+        auth = dict(auth=("admin", "test-password"), headers={"X-TrabBit": "1"})
+        prefs = dict(queueing_enabled=True, max_active_downloads=5, max_active_torrents=15,
+                     dont_count_slow_torrents=True, slow_torrent_dl_rate_threshold=10,
+                     slow_torrent_inactive_timer=60)
+        api = self.m.qbit.client
+        api.app_preferences.return_value = dict(prefs, secret="hidden")
+        api.app_set_preferences.side_effect = lambda prefs: api.app_preferences.return_value.update(prefs)
+        def send(data):
+            return client.post("/api/queue", json=data, **auth).status_code
+        with patch("trabbit.manager.QBitClient", return_value=self.m.qbit):
+            self.assertEqual(client.get("/api", **auth).get_json()["queue"], prefs)
+            for invalid in [dict(max_active_downloads=x) for x in (0, True, 16, 2.5)] + [dict(save_path="/")]:
+                self.assertEqual(send(dict(prefs, **invalid)), 400)
+            api.app_set_preferences.assert_not_called()
+            self.assertEqual(send(dict(queueing_enabled=False)), 200)
+            api.app_set_preferences.assert_called_once_with(prefs={"queueing_enabled": False})
+            self.assertEqual(send(dict(prefs, max_active_downloads=9)), 200)
+            self.assertEqual(api.app_preferences.return_value["max_active_downloads"], 9)
+            service.base = replace(self.settings, dry_run=True)
+            self.assertEqual(send(prefs), 403)
+
     def test_dashboard(self):
         service = Service(self.settings)
         client = create_app(service, "test-password").test_client()

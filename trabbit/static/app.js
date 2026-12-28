@@ -116,6 +116,7 @@ async function refresh() {
     const data = await response.json();
     if (id !== requestId) return;
     state = data;
+    syncQueue();
     const alertBox = $('disk-alert');
     const issues = (data.rows || []).filter(t => t.warning);
     alertBox.hidden = !issues.length;
@@ -159,6 +160,66 @@ async function refresh() {
     console.error(err);
   }
 }
+const queueForm = $('queue');
+const queueFields = queueForm.elements;
+let queueDirty = false, queueSaving = false;
+function showLimits() {
+  const enabled = queueFields.queueing_enabled.checked;
+  $('queue-off').hidden = enabled;
+  $('queue-limits').hidden = $('queue-limits').disabled = !enabled;
+  $('queue-slow').hidden = $('queue-slow').disabled = !queueFields.dont_count_slow_torrents.checked;
+  queueFields.max_active_torrents.setCustomValidity(
+    enabled && queueFields.max_active_downloads.valueAsNumber > queueFields.max_active_torrents.valueAsNumber
+      ? 'Загальний ліміт має бути не меншим за кількість завантажень.' : '');
+}
+function syncQueue() {
+  const msg = $('queue-status');
+  $('queue-controls').disabled = !state.queue || state.dry || queueSaving;
+  if (!state.queue) {
+    msg.textContent = 'Не вдалося прочитати чергу qBittorrent.';
+    return;
+  }
+  if (!queueDirty) {
+    for (const [key, value] of Object.entries(state.queue)) {
+      const input = queueFields[key];
+      if (input.type === 'checkbox') input.checked = value;
+      else input.value = value;
+    }
+  }
+  showLimits();
+  if (state.dry) msg.textContent = 'У режимі симуляції черга доступна лише для перегляду.';
+  else if (!queueDirty && !queueSaving) msg.textContent = '';
+}
+queueForm.oninput = () => {
+  queueDirty = true;
+  $('queue-status').textContent = '';
+  showLimits();
+};
+queueForm.onsubmit = async event => {
+  event.preventDefault();
+  if (!state.queue || state.dry || queueSaving) return;
+  const values = {};
+  for (const input of queueForm.querySelectorAll('input:enabled')) {
+    values[input.name] = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
+  }
+  if (!values.queueing_enabled && state.queue.queueing_enabled &&
+      !confirm('Вимкнути чергу для всього qBittorrent? Усі незупинені торенти зможуть працювати одночасно.')) return;
+  queueSaving = true;
+  $('queue-controls').disabled = true;
+  $('queue-status').textContent = 'Застосовуємо…';
+  try {
+    const response = await fetch('/api/queue', {method:'POST', headers:{'Content-Type':'application/json','X-TrabBit':'1'},body:JSON.stringify(values)});
+    if (!response.ok) throw Error('Не вдалося підтвердити зміни. Перевір налаштування qBittorrent.');
+    queueDirty = false;
+    await refresh();
+    if (state.queue && !state.dry) $('queue-status').textContent = 'Застосовано до qBittorrent';
+  } catch (error) {
+    $('queue-status').textContent = error.message;
+  } finally {
+    queueSaving = false;
+    $('queue-controls').disabled = !state.queue || state.dry;
+  }
+};
 async function post(command, data = {}, headers = {}) {
   $('error').hidden = true;
   try {

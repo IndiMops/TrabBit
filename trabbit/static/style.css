@@ -86,3 +86,7 @@ summary{font-weight:600;cursor:pointer;margin-bottom:10px}
 
 #disk-alert { margin: 1rem 0; padding: 1rem; border: 1px solid #edaaa2; border-radius: 12px; background: #fff3ef; color: #85281c; overflow-wrap: anywhere; }
 #disk-alert ul { margin: .5rem 0 0; padding-left: 1.3rem; max-height: 14rem; overflow: auto; }
+#queue{max-width:800px;padding:20px;margin-bottom:18px}
+#queue fieldset{border:0;padding:0;min-width:0;margin:0 0 14px}
+#queue [hidden],#queue-status:empty{display:none}
+#queue-status{margin-bottom:0}
